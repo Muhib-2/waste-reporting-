@@ -3,6 +3,7 @@ require('dotenv').config({ path: path.join(__dirname, '..', '.env'), quiet: true
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
+const authRoutes = require('./routes/auth');
 
 const app = express();
 
@@ -12,6 +13,13 @@ app.use(express.json());
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok' });
+});
+
+app.use('/api/auth', authRoutes);
+
+app.use((err, req, res, next) => {
+  console.error(err.message);
+  res.status(500).json({ error: 'Server error' });
 });
 
 const PORT = process.env.PORT || 5000;
