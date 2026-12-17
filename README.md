@@ -279,6 +279,8 @@ Kedah has 12 districts, and one person cannot manage every report. Phase 2b spli
 - `audit_log`: who did what and when (logins of admins, status changes, deletions, assignments, admin and area changes, escalations)
 - `escalations`: messages from an area admin to the administrator, with a status (`open`, `reviewed`, `closed`) and a response
 
+**Automatic routing:** the resident only drops a pin on the map. The form finds the district from the address lookup (OpenStreetMap), so a report from Langkawi goes straight to the Langkawi admin and never reaches another district. The resident can correct the district if it's wrong, and points outside Kedah are refused. `database/migration_003_area_towns.sql` adds each district's main town and map position, which the backend uses as a fallback (the nearest main town).
+
 **Making accounts:** residents register in the app. The superadmin creates area admins with `POST /api/admins`. A superadmin is created from `backend/` with `node scripts/create-admin.js --role superadmin`, or `node scripts/make-admin.js <email> --role superadmin` for an existing account. All endpoints and rules are in `docs/api.md`.
 
 **Done when:** an area admin cannot touch reports outside their area, a disabled admin is locked out, and the superadmin can see the audit log, escalations and per-admin stats.

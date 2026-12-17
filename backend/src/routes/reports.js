@@ -6,6 +6,7 @@ const { requireAdmin, requireSuperadmin, isAdminRole } = require('../middleware/
 const uploadPhoto = require('../middleware/upload');
 const { supabase, BUCKET, pathFromPublicUrl } = require('../lib/supabase');
 const { logAction } = require('../lib/audit');
+const { detectArea } = require('../lib/districts');
 const { toInt, toNum, optionalText, parseDate } = require('../lib/validate');
 
 const router = express.Router();
@@ -33,7 +34,7 @@ router.post('/', requireAuth, uploadPhoto, async (req, res, next) => {
   try {
     const b = req.body || {};
     const categoryId = toInt(b.category_id);
-    const areaId = toInt(b.area_id);
+    let areaId = b.area_id === undefined || b.area_id === '' ? null : toInt(b.area_id);
     const title = typeof b.title === 'string' ? b.title.trim() : '';
     const lat = toNum(b.latitude);
     const lng = toNum(b.longitude);
@@ -41,10 +42,16 @@ router.post('/', requireAuth, uploadPhoto, async (req, res, next) => {
     const address = optionalText(b.address_text, 200);
 
     if (!categoryId) return res.status(400).json({ error: 'category_id is required' });
-    if (!areaId) return res.status(400).json({ error: 'area_id is required' });
+    if (b.area_id !== undefined && b.area_id !== '' && !areaId) return res.status(400).json({ error: 'area_id must be an area id' });
     if (title.length < 3 || title.length > 120) return res.status(400).json({ error: 'Title must be 3 to 120 characters' });
     if (lat === null || lat < -90 || lat > 90) return res.status(400).json({ error: 'Latitude must be between -90 and 90' });
     if (lng === null || lng < -180 || lng > 180) return res.status(400).json({ error: 'Longitude must be between -180 and 180' });
+    // No district chosen: work it out from the map pin, so the report reaches the right admin.
+    if (!areaId) {
+      const detected = await detectArea(lat, lng);
+      if (!detected) return res.status(400).json({ error: 'This location is outside Kedah, so no district can handle it' });
+      areaId = detected.id;
+    }
     if (description.error) return res.status(400).json({ error: 'Description must be at most 2000 characters' });
     if (address.error) return res.status(400).json({ error: 'Address must be at most 200 characters' });
 

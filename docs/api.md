@@ -229,11 +229,45 @@ The 12 districts of Kedah are seeded. Every report belongs to one area, and ever
 
 ```json
 [
-  { "id": 6, "name": "Baling", "state": "Kedah" },
-  { "id": 11, "name": "Bandar Baharu", "state": "Kedah" },
-  { "id": 1, "name": "Kota Setar", "state": "Kedah" }
+  { "id": 6, "name": "Baling", "state": "Kedah", "main_town": "Baling" },
+  { "id": 11, "name": "Bandar Baharu", "state": "Kedah", "main_town": "Serdang" },
+  { "id": 1, "name": "Kota Setar", "state": "Kedah", "main_town": "Alor Setar" }
 ]
 ```
+
+### `GET /api/areas/detect`
+
+Finds the district for a map pin, so a report reaches that district's admin. The report form calls this every time the pin moves.
+
+**Who:** Anyone
+**Headers:** none
+
+**Query parameters**
+
+| Param | Required | Meaning |
+| --- | --- | --- |
+| `lat` | Yes | Latitude of the pin |
+| `lng` | Yes | Longitude of the pin |
+| `hint` | No | District name from the browser's OpenStreetMap address lookup (`address.district`), for example `Kuala Muda`. If it matches a district, that district wins. |
+| `state` | No | State from the same lookup (`address.state`). Anything other than `Kedah` returns 404. This catches Penang, Perlis, Perak and Thailand, which fall inside Kedah's rectangle on the map. |
+
+Without a matching `hint`, the district whose main town is nearest to the pin is used. That's usually right, but it can be wrong near a district border, so the form always sends the hint when it has one.
+
+**200**
+
+```json
+{ "id": 5, "name": "Langkawi", "main_town": "Kuah", "method": "address" }
+```
+
+`method` is `address` (matched the hint) or `nearest_town` (the fallback).
+
+**Errors**
+
+| Code | Message |
+| --- | --- |
+| 400 | `Latitude must be between -90 and 90` |
+| 400 | `Longitude must be between -180 and 180` |
+| 404 | `This location is outside Kedah` |
 
 ### `POST /api/areas`
 
@@ -350,7 +384,7 @@ Creates a report, optionally with one photo.
 | Field | Type | Rules |
 | --- | --- | --- |
 | `category_id` | number | Required. Must be an existing category id. |
-| `area_id` | number | Required. Must be an existing area id, from `GET /api/areas`. |
+| `area_id` | number | Optional. An existing area id. The form sends the district it detected, which the resident may have changed. If it's left out, the backend picks the district whose main town is nearest to the pin. |
 | `title` | string | Required. Trimmed, 3 to 120 characters. |
 | `latitude` | number | Required. Between -90 and 90. |
 | `longitude` | number | Required. Between -180 and 180. |
@@ -406,7 +440,8 @@ await fetch(`${API}/reports`, {
 | Code | Message |
 | --- | --- |
 | 400 | `category_id is required` (missing, or not a positive whole number) |
-| 400 | `area_id is required` |
+| 400 | `area_id must be an area id` |
+| 400 | `This location is outside Kedah, so no district can handle it`: no `area_id` was sent and the pin is outside Kedah |
 | 400 | `Category does not exist` |
 | 400 | `Area does not exist` |
 | 400 | `Title must be 3 to 120 characters` |
@@ -1019,6 +1054,7 @@ Newest first, with paging.
 | `GET /api/auth/me` | Logged in |
 | `GET /api/categories` | Anyone |
 | `GET /api/areas` | Anyone |
+| `GET /api/areas/detect` | Anyone |
 | `POST /api/areas` | Superadmin |
 | `PATCH /api/areas/:id` | Superadmin |
 | `DELETE /api/areas/:id` | Superadmin |

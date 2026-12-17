@@ -1,10 +1,13 @@
--- Full schema for a fresh database. Includes migration_002_roles.sql.
+-- Full schema for a fresh database. Includes migration_002_roles.sql and migration_003_area_towns.sql.
 -- After running this, run seed_areas.sql to add the 12 Kedah districts.
 
 CREATE TABLE areas (
   id SERIAL PRIMARY KEY,
   name VARCHAR(80) UNIQUE NOT NULL,
   state VARCHAR(60) NOT NULL DEFAULT 'Kedah',
+  main_town VARCHAR(80),
+  center_lat DOUBLE PRECISION,
+  center_lng DOUBLE PRECISION,
   created_at TIMESTAMPTZ DEFAULT now()
 );
 

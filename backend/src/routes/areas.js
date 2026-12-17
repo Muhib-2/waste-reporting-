@@ -3,7 +3,8 @@ const pool = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const { requireSuperadmin } = require('../middleware/role');
 const { logAction } = require('../lib/audit');
-const { toInt } = require('../lib/validate');
+const { toInt, toNum } = require('../lib/validate');
+const { detectArea } = require('../lib/districts');
 
 const router = express.Router();
 
@@ -24,8 +25,26 @@ function readArea(body, { partial }) {
 
 router.get('/', async (req, res, next) => {
   try {
-    const { rows } = await pool.query('SELECT id, name, state FROM areas ORDER BY name');
+    const { rows } = await pool.query('SELECT id, name, state, main_town FROM areas ORDER BY name');
     res.json(rows);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/areas/detect?lat=&lng=&hint=&state=  -> the district for a map pin (public)
+// hint and state come from the browser's OpenStreetMap address lookup and are optional.
+router.get('/detect', async (req, res, next) => {
+  try {
+    const lat = toNum(req.query.lat);
+    const lng = toNum(req.query.lng);
+    if (lat === null || lat < -90 || lat > 90) return res.status(400).json({ error: 'Latitude must be between -90 and 90' });
+    if (lng === null || lng < -180 || lng > 180) return res.status(400).json({ error: 'Longitude must be between -180 and 180' });
+    const hint = typeof req.query.hint === 'string' ? req.query.hint.slice(0, 100) : '';
+    const state = typeof req.query.state === 'string' ? req.query.state.slice(0, 60) : '';
+    const area = await detectArea(lat, lng, hint, state);
+    if (!area) return res.status(404).json({ error: 'This location is outside Kedah' });
+    res.json(area);
   } catch (err) {
     next(err);
   }
