@@ -4,6 +4,9 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const authRoutes = require('./routes/auth');
+const categoryRoutes = require('./routes/categories');
+const reportRoutes = require('./routes/reports');
+const statsRoutes = require('./routes/stats');
 
 const app = express();
 
@@ -16,6 +19,9 @@ app.get('/api/health', (req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/categories', categoryRoutes);
+app.use('/api/reports', reportRoutes);
+app.use('/api/stats', statsRoutes);
 
 app.use((err, req, res, next) => {
   console.error(err.message);
