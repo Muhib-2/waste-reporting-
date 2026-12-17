@@ -3,9 +3,11 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const pool = require('../db');
 const { requireAuth } = require('../middleware/auth');
+const { isAdminRole } = require('../middleware/role');
+const { logAction } = require('../lib/audit');
+const { EMAIL_RE } = require('../lib/validate');
 
 const router = express.Router();
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 router.post('/register', async (req, res, next) => {
   try {
@@ -39,16 +41,22 @@ router.post('/login', async (req, res, next) => {
     if (!cleanEmail || typeof password !== 'string') return res.status(401).json({ error: 'Wrong email or password' });
 
     const { rows } = await pool.query(
-      'SELECT id, name, email, role, password_hash FROM users WHERE email = $1',
+      `SELECT u.id, u.name, u.email, u.role, u.area_id, a.name AS area_name, u.is_active, u.password_hash
+       FROM users u LEFT JOIN areas a ON a.id = u.area_id WHERE u.email = $1`,
       [cleanEmail]
     );
     const user = rows[0];
     if (!user || !(await bcrypt.compare(password, user.password_hash))) {
       return res.status(401).json({ error: 'Wrong email or password' });
     }
+    if (!user.is_active) return res.status(403).json({ error: 'Account disabled' });
 
     const token = jwt.sign({ id: user.id, role: user.role }, process.env.JWT_SECRET, { expiresIn: '1d' });
-    res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+    if (isAdminRole(user.role)) await logAction(user.id, 'login', 'user', user.id, { role: user.role });
+    res.json({
+      token,
+      user: { id: user.id, name: user.name, email: user.email, role: user.role, area_id: user.area_id, area_name: user.area_name },
+    });
   } catch (err) {
     next(err);
   }
@@ -56,7 +64,11 @@ router.post('/login', async (req, res, next) => {
 
 router.get('/me', requireAuth, async (req, res, next) => {
   try {
-    const { rows } = await pool.query('SELECT id, name, email, role, created_at FROM users WHERE id = $1', [req.user.id]);
+    const { rows } = await pool.query(
+      `SELECT u.id, u.name, u.email, u.role, u.area_id, a.name AS area_name, u.is_active, u.created_at
+       FROM users u LEFT JOIN areas a ON a.id = u.area_id WHERE u.id = $1`,
+      [req.user.id]
+    );
     if (!rows[0]) return res.status(404).json({ error: 'User not found' });
     res.json(rows[0]);
   } catch (err) {

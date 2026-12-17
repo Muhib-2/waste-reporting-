@@ -7,6 +7,9 @@ const authRoutes = require('./routes/auth');
 const categoryRoutes = require('./routes/categories');
 const reportRoutes = require('./routes/reports');
 const statsRoutes = require('./routes/stats');
+const areaRoutes = require('./routes/areas');
+const adminRoutes = require('./routes/admins');
+const auditRoutes = require('./routes/audit');
 
 const app = express();
 
@@ -22,6 +25,9 @@ app.use('/api/auth', authRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/stats', statsRoutes);
+app.use('/api/areas', areaRoutes);
+app.use('/api/admins', adminRoutes);
+app.use('/api/audit', auditRoutes);
 
 app.use((err, req, res, next) => {
   console.error(err.message);
