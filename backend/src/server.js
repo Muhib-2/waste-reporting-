@@ -10,6 +10,7 @@ const statsRoutes = require('./routes/stats');
 const areaRoutes = require('./routes/areas');
 const adminRoutes = require('./routes/admins');
 const auditRoutes = require('./routes/audit');
+const escalationRoutes = require('./routes/escalations');
 
 const app = express();
 
@@ -28,6 +29,7 @@ app.use('/api/stats', statsRoutes);
 app.use('/api/areas', areaRoutes);
 app.use('/api/admins', adminRoutes);
 app.use('/api/audit', auditRoutes);
+app.use('/api/escalations', escalationRoutes);
 
 app.use((err, req, res, next) => {
   console.error(err.message);

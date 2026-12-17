@@ -18,7 +18,19 @@ This is the reference for the REST API in `backend/src`. Field names and respons
 
 3. Tokens expire after **1 day**. After that, protected endpoints return `401` and the user has to log in again.
 
-The token payload holds the user's `id` and `role` (`"resident"` or `"admin"`). Use the `user` object from the login response, or `GET /api/auth/me`, to show who is logged in.
+The token payload holds the user's `id` and `role`. Use the `user` object from the login response, or `GET /api/auth/me`, to show who is logged in.
+
+The server looks the user up in the database on **every** protected request, so a role change, area change or deactivation takes effect immediately, even for tokens that were issued earlier.
+
+## Roles
+
+| Role | Who | Can do |
+| --- | --- | --- |
+| `resident` | Anyone who registers | Submit reports, see their own reports |
+| `admin` | Area admin, one district (`area_id`) | Manage reports **in their own area only**: change status, delete; send escalations to the administrator; see stats for their area |
+| `superadmin` | The administrator | Everything an admin can do, in **all** areas, plus: manage areas, create and manage admins, assign reports, answer escalations, read the audit log and per-admin stats |
+
+Residents register themselves. Admins are created by the superadmin (`POST /api/admins`). A superadmin is created with `backend/scripts/create-admin.js --role superadmin`.
 
 ### Access levels
 
@@ -26,7 +38,8 @@ The token payload holds the user's `id` and `role` (`"resident"` or `"admin"`). 
 | --- | --- |
 | Anyone | No token needed |
 | Logged in | Valid token required |
-| Admin | Valid token, and the user's role is `admin` |
+| Admin | Valid token, and role `admin` or `superadmin` |
+| Superadmin | Valid token, and role `superadmin` |
 
 ## Errors
 
@@ -40,7 +53,7 @@ Every error is a JSON object with one field:
 | --- | --- |
 | 400 | Bad input. The message says which field. |
 | 401 | Not logged in, or the token is missing, invalid or expired |
-| 403 | Logged in but not an admin |
+| 403 | Logged in but not allowed: wrong role, a report outside the admin's area, or a disabled account |
 | 404 | The resource does not exist |
 | 500 | Unexpected server error: `{ "error": "Server error" }` |
 
@@ -50,7 +63,9 @@ These auth errors apply to every protected endpoint, so the tables below don't r
 | --- | --- |
 | 401 | `Not logged in`: there's no `Authorization` header, or it isn't in `Bearer <token>` form |
 | 401 | `Invalid or expired token` |
-| 403 | `Admins only`: admin endpoints only |
+| 403 | `Account disabled`: the user was deactivated by the superadmin |
+| 403 | `Admins only`: admin endpoints, when the user is a resident |
+| 403 | `Administrator only`: superadmin endpoints, when the user is a resident or an area admin |
 
 Two things to watch for:
 - An unknown path, such as `/api/nope`, returns Express's default **HTML** 404 page, not JSON.
@@ -126,15 +141,25 @@ Creates a resident account. It does **not** log the user in, so call login after
 ```json
 {
   "token": "eyJhbGciOiJIUzI1NiIs...",
-  "user": { "id": 7, "name": "Aisyah Rahman", "email": "aisyah@example.com", "role": "resident" }
+  "user": {
+    "id": 7,
+    "name": "Aisyah Rahman",
+    "email": "aisyah@example.com",
+    "role": "resident",
+    "area_id": null,
+    "area_name": null
+  }
 }
 ```
+
+For an area admin, `area_id` and `area_name` are their district, for example `3` and `"Kulim"`. Logins by admins and superadmins are recorded in the audit log.
 
 **Errors**
 
 | Code | Message |
 | --- | --- |
 | 401 | `Wrong email or password`. The same message is returned for an unknown email, a wrong password or a missing field. |
+| 403 | `Account disabled`: correct password, but the account was deactivated |
 
 ### `GET /api/auth/me`
 
@@ -151,6 +176,9 @@ Returns the logged-in user.
   "name": "Aisyah Rahman",
   "email": "aisyah@example.com",
   "role": "resident",
+  "area_id": null,
+  "area_name": null,
+  "is_active": true,
   "created_at": "2026-12-17T08:15:30.123Z"
 }
 ```
@@ -188,11 +216,102 @@ Lists the categories for the report form, ordered by `id`.
 
 ---
 
+## Areas
+
+The 12 districts of Kedah are seeded. Every report belongs to one area, and every area admin manages one area.
+
+### `GET /api/areas`
+
+**Who:** Anyone
+**Headers:** none
+
+**200:** ordered by name
+
+```json
+[
+  { "id": 6, "name": "Baling", "state": "Kedah" },
+  { "id": 11, "name": "Bandar Baharu", "state": "Kedah" },
+  { "id": 1, "name": "Kota Setar", "state": "Kedah" }
+]
+```
+
+### `POST /api/areas`
+
+**Who:** Superadmin
+**Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
+
+**Body**
+
+| Field | Type | Rules |
+| --- | --- | --- |
+| `name` | string | Required. 1 to 80 characters, unique. |
+| `state` | string | Optional. 1 to 60 characters. Default `Kedah`. |
+
+**201**
+
+```json
+{ "id": 13, "name": "Kuala Nerang", "state": "Kedah" }
+```
+
+**Errors**
+
+| Code | Message |
+| --- | --- |
+| 400 | `Name is required (max 80 characters)` |
+| 400 | `State must be 1 to 60 characters` |
+| 400 | `An area with that name already exists` |
+| 401 / 403 | See [Errors](#errors) |
+
+### `PATCH /api/areas/:id`
+
+**Who:** Superadmin
+**Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
+
+**Body:** `name` and/or `state`, with the same rules as POST.
+
+**200**
+
+```json
+{ "id": 13, "name": "Kuala Nerang", "state": "Kedah" }
+```
+
+**Errors**
+
+| Code | Message |
+| --- | --- |
+| 400 | `Send name and/or state` |
+| 400 | `Name is required (max 80 characters)`, `State must be 1 to 60 characters`, `An area with that name already exists` |
+| 401 / 403 | See [Errors](#errors) |
+| 404 | `Area not found` |
+
+### `DELETE /api/areas/:id`
+
+**Who:** Superadmin
+**Headers:** `Authorization: Bearer <token>`
+
+An area can only be deleted when no report and no user uses it.
+
+**200**
+
+```json
+{ "deleted": 13 }
+```
+
+**Errors**
+
+| Code | Message |
+| --- | --- |
+| 400 | `Area is in use by 4 report(s) and 1 user(s)` |
+| 401 / 403 | See [Errors](#errors) |
+| 404 | `Area not found` |
+
+---
+
 ## Reports
 
 ### Report object
 
-The list, detail and create endpoints all return reports in this shape:
+The list, detail, create and assign endpoints all return reports in this shape:
 
 | Field | Type | Notes |
 | --- | --- | --- |
@@ -201,6 +320,10 @@ The list, detail and create endpoints all return reports in this shape:
 | `category_id` | number | |
 | `category_name` | string | |
 | `reporter_name` | string | The reporter's email is never returned. |
+| `area_id` | number or null | `null` only for reports created before areas existed |
+| `area_name` | string or null | |
+| `assigned_to` | number or null | User id of the area admin the superadmin assigned it to |
+| `assigned_name` | string or null | |
 | `title` | string | |
 | `description` | string or null | |
 | `latitude` | number | |
@@ -209,9 +332,11 @@ The list, detail and create endpoints all return reports in this shape:
 | `photo_url` | string or null | A public URL that works directly in `<img src>` |
 | `status` | string | One of `submitted`, `verified`, `in_progress`, `resolved`, `rejected` |
 | `created_at` | string | |
-| `updated_at` | string | Changes when an admin changes the status |
+| `updated_at` | string | Changes on a status change or an assignment |
 
-**Status flow:** `submitted` → `verified` → `in_progress` → `resolved`. An admin can also set `rejected`. The API does not enforce this order, so an admin can set any status.
+**Status flow:** `submitted` → `verified` → `in_progress` → `resolved`. An admin can also set `rejected`. The API does not enforce this order.
+
+**Area rule:** an area admin may change or delete only reports whose `area_id` equals their own `area_id`. Anything else returns `403 This report is not in your area`. A report with no area can only be handled by the superadmin.
 
 ### `POST /api/reports`
 
@@ -225,6 +350,7 @@ Creates a report, optionally with one photo.
 | Field | Type | Rules |
 | --- | --- | --- |
 | `category_id` | number | Required. Must be an existing category id. |
+| `area_id` | number | Required. Must be an existing area id, from `GET /api/areas`. |
 | `title` | string | Required. Trimmed, 3 to 120 characters. |
 | `latitude` | number | Required. Between -90 and 90. |
 | `longitude` | number | Required. Between -180 and 180. |
@@ -235,6 +361,7 @@ Creates a report, optionally with one photo.
 ```js
 const form = new FormData();
 form.append('category_id', 1);
+form.append('area_id', 1);
 form.append('title', 'Rubbish dumped behind the market');
 form.append('description', 'Several bags, smells bad');
 form.append('latitude', 6.1248);
@@ -258,6 +385,10 @@ await fetch(`${API}/reports`, {
   "category_id": 1,
   "category_name": "Illegal dumping",
   "reporter_name": "Aisyah Rahman",
+  "area_id": 1,
+  "area_name": "Kota Setar",
+  "assigned_to": null,
+  "assigned_name": null,
   "title": "Rubbish dumped behind the market",
   "description": "Several bags, smells bad",
   "latitude": 6.1248,
@@ -275,7 +406,9 @@ await fetch(`${API}/reports`, {
 | Code | Message |
 | --- | --- |
 | 400 | `category_id is required` (missing, or not a positive whole number) |
+| 400 | `area_id is required` |
 | 400 | `Category does not exist` |
+| 400 | `Area does not exist` |
 | 400 | `Title must be 3 to 120 characters` |
 | 400 | `Latitude must be between -90 and 90` |
 | 400 | `Longitude must be between -180 and 180` |
@@ -284,14 +417,14 @@ await fetch(`${API}/reports`, {
 | 400 | `Photo must be a JPG or PNG image` |
 | 400 | `Photo must be 5 MB or smaller` |
 | 400 | `Upload error: <detail>`, for example when more than one file is sent or the field name is not `photo` |
-| 401 | See [Errors](#errors) |
+| 401 / 403 | See [Errors](#errors) |
 | 500 | `Server error`, which includes a failed photo upload to storage |
 
 ### `GET /api/reports`
 
 Lists reports, newest first.
 
-**Who:** Anyone. A token is only needed for `mine=true`.
+**Who:** Anyone. A token is needed for `mine=true` and `managed=true`.
 **Headers:** `Authorization: Bearer <token>`, optional. An invalid token here is ignored, not rejected.
 
 **Query parameters (all optional; they can be combined)**
@@ -300,30 +433,11 @@ Lists reports, newest first.
 | --- | --- | --- |
 | `status` | `?status=verified` | Only reports with this status |
 | `category` | `?category=2` | Only reports with this category id |
+| `area_id` | `?area_id=3` | Only reports in this area |
 | `mine` | `?mine=true` | Only the logged-in user's reports |
+| `managed` | `?managed=true` | The admin work list. **Admin:** always limited to their own area; any `area_id` sent is ignored. **Superadmin:** all areas, or one with `area_id`. |
 
 **200:** an array of [report objects](#report-object), which may be empty
-
-```json
-[
-  {
-    "id": 12,
-    "user_id": 7,
-    "category_id": 1,
-    "category_name": "Illegal dumping",
-    "reporter_name": "Aisyah Rahman",
-    "title": "Rubbish dumped behind the market",
-    "description": "Several bags, smells bad",
-    "latitude": 6.1248,
-    "longitude": 100.3678,
-    "address_text": "Jalan Pasar, Alor Setar",
-    "photo_url": null,
-    "status": "verified",
-    "created_at": "2026-12-17T08:15:30.123Z",
-    "updated_at": "2026-12-17T09:02:11.456Z"
-  }
-]
-```
 
 **Errors**
 
@@ -331,7 +445,10 @@ Lists reports, newest first.
 | --- | --- |
 | 400 | `Invalid status filter` |
 | 400 | `Invalid category filter` |
-| 401 | `Log in to see your reports`: `mine=true` was sent without a valid token |
+| 400 | `Invalid area_id filter` |
+| 401 | `Log in to see your reports`: `mine=true` without a valid token |
+| 401 | `Not logged in`: `managed=true` without a valid token |
+| 403 | `Admins only`: `managed=true` by a resident |
 
 ### `GET /api/reports/:id`
 
@@ -349,6 +466,10 @@ One report with its status history, oldest change first.
   "category_id": 1,
   "category_name": "Illegal dumping",
   "reporter_name": "Aisyah Rahman",
+  "area_id": 1,
+  "area_name": "Kota Setar",
+  "assigned_to": null,
+  "assigned_name": null,
   "title": "Rubbish dumped behind the market",
   "description": "Several bags, smells bad",
   "latitude": 6.1248,
@@ -365,7 +486,7 @@ One report with its status history, oldest change first.
       "new_status": "verified",
       "note": "Checked on site",
       "created_at": "2026-12-17T09:02:11.456Z",
-      "admin_name": "Council Admin"
+      "admin_name": "Kota Setar Admin"
     }
   ]
 }
@@ -381,9 +502,9 @@ One report with its status history, oldest change first.
 
 ### `PATCH /api/reports/:id/status`
 
-Changes a report's status and records the change in its history. Both happen in one transaction.
+Changes a report's status and records the change in its history and in the audit log. All of this happens in one transaction.
 
-**Who:** Admin
+**Who:** Admin (own area only) or superadmin (any report)
 **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
 
 **Body**
@@ -410,13 +531,45 @@ Changes a report's status and records the change in its history. Both happen in 
 | 400 | `Status must be one of: submitted, verified, in_progress, resolved, rejected` |
 | 400 | `Note must be text, at most 1000 characters` |
 | 401 / 403 | See [Errors](#errors) |
+| 403 | `This report is not in your area` |
+| 404 | `Report not found` |
+
+### `PATCH /api/reports/:id/assign`
+
+Moves a report to an area and, optionally, assigns it to one admin of that area.
+
+**Who:** Superadmin
+**Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
+
+**Body**
+
+| Field | Type | Rules |
+| --- | --- | --- |
+| `area_id` | number | Required. Must be an existing area. |
+| `assigned_to` | number or null | Optional. Must be an **active** user with role `admin` whose `area_id` is this `area_id`. `null` or left out clears the assignment. |
+
+```json
+{ "area_id": 3, "assigned_to": 14 }
+```
+
+**200:** the updated [report object](#report-object)
+
+**Errors**
+
+| Code | Message |
+| --- | --- |
+| 400 | `area_id is required` |
+| 400 | `Area does not exist` |
+| 400 | `assigned_to must be a user id or null` |
+| 400 | `assigned_to must be an active admin of that area` |
+| 401 / 403 | See [Errors](#errors) |
 | 404 | `Report not found` |
 
 ### `DELETE /api/reports/:id`
 
 Deletes a report, its status history, and its photo in storage if it has one.
 
-**Who:** Admin
+**Who:** Admin (own area only) or superadmin (any report)
 **Headers:** `Authorization: Bearer <token>`
 
 **200**
@@ -432,7 +585,239 @@ Deletes a report, its status history, and its photo in storage if it has one.
 | Code | Message |
 | --- | --- |
 | 401 / 403 | See [Errors](#errors) |
+| 403 | `This report is not in your area` |
 | 404 | `Report not found` |
+
+---
+
+## Admins
+
+Management of area admins. Every action here is recorded in the audit log.
+
+### Admin object
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | number | |
+| `name` | string | |
+| `email` | string | |
+| `role` | string | `admin` or `superadmin` |
+| `area_id` | number or null | `null` for a superadmin |
+| `area_name` | string or null | |
+| `is_active` | boolean | `false` means the account is disabled and cannot log in |
+| `created_at` | string | |
+| `reports_handled` | number | Distinct reports this user has changed the status of |
+
+### `GET /api/admins`
+
+Lists all area admins and superadmins: superadmins first, then by name.
+
+**Who:** Superadmin
+**Headers:** `Authorization: Bearer <token>`
+
+**200**
+
+```json
+[
+  {
+    "id": 14,
+    "name": "Kulim Admin",
+    "email": "kulim.admin@example.com",
+    "role": "admin",
+    "area_id": 4,
+    "area_name": "Kulim",
+    "is_active": true,
+    "created_at": "2026-12-17T08:15:30.123Z",
+    "reports_handled": 9
+  }
+]
+```
+
+### `POST /api/admins`
+
+Creates an area admin (role `admin`). The new admin logs in with this email and password.
+
+**Who:** Superadmin
+**Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
+
+**Body**
+
+| Field | Type | Rules |
+| --- | --- | --- |
+| `name` | string | Required. 1 to 100 characters. |
+| `email` | string | Required. Valid email, unique. Stored in lowercase. |
+| `password` | string | Required. At least 8 characters. |
+| `area_id` | number | Required. Existing area id. |
+
+**201:** the new [admin object](#admin-object)
+
+**Errors**
+
+| Code | Message |
+| --- | --- |
+| 400 | `Name is required (max 100 characters)` |
+| 400 | `A valid email is required` |
+| 400 | `Password must be at least 8 characters` |
+| 400 | `A valid area_id is required` |
+| 400 | `Email is already registered` |
+| 401 / 403 | See [Errors](#errors) |
+
+### `PATCH /api/admins/:id`
+
+Changes an area admin's name or area, or disables or re-enables the account. It only works on users with role `admin`, not on superadmins.
+
+**Who:** Superadmin
+**Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
+
+**Body:** at least one of:
+
+| Field | Type | Rules |
+| --- | --- | --- |
+| `name` | string | 1 to 100 characters |
+| `area_id` | number | Existing area id |
+| `is_active` | boolean | `false` disables the account immediately, so even an existing token stops working. `true` re-enables it. |
+
+```json
+{ "is_active": false }
+```
+
+**200:** the updated [admin object](#admin-object)
+
+**Errors**
+
+| Code | Message |
+| --- | --- |
+| 400 | `Send at least one of name, area_id, is_active` |
+| 400 | `Name must be 1 to 100 characters` |
+| 400 | `A valid area_id is required` |
+| 400 | `is_active must be true or false` |
+| 401 / 403 | See [Errors](#errors) |
+| 404 | `Admin not found`: no such user, or the user is not an area admin |
+
+---
+
+## Escalations
+
+An area admin uses an escalation to report a problem to the administrator, such as a lack of trucks or a report they cannot handle. The administrator answers and closes it. Every action is recorded in the audit log.
+
+### Escalation object
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | number | |
+| `admin_id` | number | The admin who sent it |
+| `admin_name` | string | |
+| `area_id` | number or null | The sending admin's area |
+| `area_name` | string or null | |
+| `report_id` | number or null | The linked report, if any. Becomes `null` if the report is deleted. |
+| `report_title` | string or null | |
+| `subject` | string | |
+| `message` | string | |
+| `status` | string | `open`, `reviewed` or `closed` |
+| `response` | string or null | The administrator's answer |
+| `handled_by` | number or null | The superadmin who last updated it |
+| `handled_by_name` | string or null | |
+| `created_at` | string | |
+| `updated_at` | string | |
+
+### `POST /api/escalations`
+
+**Who:** Area admin only. A superadmin gets 403, because escalations go *to* the superadmin.
+**Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
+
+**Body**
+
+| Field | Type | Rules |
+| --- | --- | --- |
+| `subject` | string | Required. 3 to 120 characters. |
+| `message` | string | Required. At most 5000 characters. |
+| `report_id` | number | Optional. Must be a report in the admin's own area. |
+
+```json
+{ "subject": "Need more trucks", "message": "Our area has too many reports this week.", "report_id": 12 }
+```
+
+**201:** the new [escalation object](#escalation-object), with `status` set to `open`
+
+**Errors**
+
+| Code | Message |
+| --- | --- |
+| 400 | `Subject must be 3 to 120 characters` |
+| 400 | `Message is required (max 5000 characters)` |
+| 400 | `report_id must be a report id` |
+| 400 | `Report does not exist` |
+| 400 | `The report must be in your area` |
+| 401 / 403 | See [Errors](#errors) |
+| 403 | `Only area admins send escalations`: sent by a superadmin |
+
+### `GET /api/escalations`
+
+Newest first. An **admin** sees only their own escalations. A **superadmin** sees all of them.
+
+**Who:** Admin or superadmin
+**Headers:** `Authorization: Bearer <token>`
+
+**Query parameters (optional)**
+
+| Param | Example | Meaning |
+| --- | --- | --- |
+| `status` | `?status=open` | `open`, `reviewed` or `closed` |
+| `admin_id` | `?admin_id=14` | Superadmin only: one admin's escalations. Ignored for an admin. |
+
+**200:** an array of [escalation objects](#escalation-object)
+
+**Errors**
+
+| Code | Message |
+| --- | --- |
+| 400 | `Invalid status filter` |
+| 400 | `Invalid admin_id filter` |
+| 401 / 403 | See [Errors](#errors) |
+
+### `GET /api/escalations/:id`
+
+**Who:** The admin who sent it, or a superadmin
+**Headers:** `Authorization: Bearer <token>`
+
+**200:** an [escalation object](#escalation-object)
+
+**Errors**
+
+| Code | Message |
+| --- | --- |
+| 401 / 403 | See [Errors](#errors) |
+| 404 | `Escalation not found`. An admin also gets this for another admin's escalation. |
+
+### `PATCH /api/escalations/:id`
+
+Answers an escalation and/or changes its status. This also sets `handled_by` to the current superadmin and updates `updated_at`.
+
+**Who:** Superadmin
+**Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
+
+**Body:** at least one of:
+
+| Field | Type | Rules |
+| --- | --- | --- |
+| `status` | string | `open`, `reviewed` or `closed` |
+| `response` | string | At most 5000 characters |
+
+```json
+{ "status": "closed", "response": "Two extra trucks sent on Monday." }
+```
+
+**200:** the updated [escalation object](#escalation-object)
+
+**Errors**
+
+| Code | Message |
+| --- | --- |
+| 400 | `Status must be one of: open, reviewed, closed` |
+| 400 | `Response must be text, at most 5000 characters` |
+| 400 | `Send status and/or response` |
+| 401 / 403 | See [Errors](#errors) |
+| 404 | `Escalation not found` |
 
 ---
 
@@ -440,19 +825,29 @@ Deletes a report, its status history, and its photo in storage if it has one.
 
 ### `GET /api/stats`
 
-Counts for the admin dashboard.
+Counts for the dashboards.
 
-**Who:** Admin
+**Who:** Admin or superadmin
 **Headers:** `Authorization: Bearer <token>`
+
+**Scope:** an **admin** always gets their own area, and any `area_id` sent is ignored. A **superadmin** gets all areas, or one area with `area_id`, and also receives `by_area`.
+
+**Query parameters (optional)**
+
+| Param | Example | Meaning |
+| --- | --- | --- |
+| `from` | `?from=2026-12-01` | Only reports created on or after this date (`YYYY-MM-DD`) |
+| `to` | `?to=2027-01-01` | Only reports created **before** this date (`YYYY-MM-DD`, exclusive) |
+| `area_id` | `?area_id=3` | Superadmin only: one area |
 
 **200**
 
 ```json
 {
+  "area_id": null,
   "by_status": [
     { "status": "resolved", "count": 4 },
-    { "status": "submitted", "count": 9 },
-    { "status": "verified", "count": 3 }
+    { "status": "submitted", "count": 9 }
   ],
   "by_category": [
     { "category": "Illegal dumping", "count": 6 },
@@ -465,19 +860,147 @@ Counts for the admin dashboard.
   "per_day": [
     { "day": "2026-12-15", "count": 2 },
     { "day": "2026-12-17", "count": 5 }
+  ],
+  "by_month": [
+    { "month": "2026-12", "count": 7 }
+  ],
+  "by_area": [
+    { "area_id": 6, "area": "Baling", "count": 0 },
+    { "area_id": 1, "area": "Kota Setar", "count": 7 }
   ]
 }
 ```
 
-How each list behaves:
+How each field behaves:
+- `area_id` is the area the numbers cover. `null` means all areas.
 - `by_status` only includes statuses that have at least one report, ordered alphabetically. Treat a missing status as 0.
 - `by_category` always includes all categories, including those with 0 reports, ordered by category id.
-- `per_day` covers the last 30 days. It only includes days with at least one report, oldest first. `day` is `YYYY-MM-DD` in the database's time zone (UTC on Supabase), so fill in the gaps on the frontend if you draw a continuous chart.
+- `per_day` covers the `from`/`to` range if given, otherwise the last 30 days. It only includes days with at least one report, oldest first. `day` is `YYYY-MM-DD` in UTC.
+- `by_month` (`YYYY-MM`) only includes months with at least one report, oldest first.
+- `by_area` is **superadmin only**. It lists every area, including those with 0 reports, ordered by name.
+
+The frontend's `api.stats()` converts these keys to `byStatus`, `byCategory`, `byDay` and `byMonth`.
 
 **Errors**
 
 | Code | Message |
 | --- | --- |
+| 400 | `from must be a date in YYYY-MM-DD format` |
+| 400 | `to must be a date in YYYY-MM-DD format` |
+| 400 | `Invalid area_id filter` |
+| 401 / 403 | See [Errors](#errors) |
+
+### `GET /api/stats/admins`
+
+Workload and activity for each area admin, ordered by area name.
+
+**Who:** Superadmin
+**Headers:** `Authorization: Bearer <token>`
+
+**200**
+
+```json
+[
+  {
+    "id": 14,
+    "name": "Kulim Admin",
+    "email": "kulim.admin@example.com",
+    "area_id": 4,
+    "area_name": "Kulim",
+    "is_active": true,
+    "status_changes": 23,
+    "reports_resolved": 11,
+    "open_reports_in_area": 5,
+    "last_activity": "2026-12-17T09:02:11.456Z"
+  }
+]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `status_changes` | Total status changes this admin has made |
+| `reports_resolved` | Distinct reports this admin set to `resolved` |
+| `open_reports_in_area` | Reports in their area that are `submitted`, `verified` or `in_progress` |
+| `last_activity` | Time of their latest audit log entry, such as a login or status change. `null` if none. |
+
+**Errors**
+
+| Code | Message |
+| --- | --- |
+| 401 / 403 | See [Errors](#errors) |
+
+---
+
+## Audit log
+
+Every important action by an admin or superadmin is recorded.
+
+| `action` | When | `target_type` |
+| --- | --- | --- |
+| `login` | An admin or superadmin logs in | `user` |
+| `report_status_changed` | Status change. `details` holds `old_status` and `new_status`. | `report` |
+| `report_deleted` | Report deleted | `report` |
+| `report_assigned` | Report moved or assigned | `report` |
+| `admin_created` | Superadmin creates an admin | `user` |
+| `admin_updated` | Superadmin changes an admin | `user` |
+| `admin_deactivated` | Superadmin disables an admin | `user` |
+| `area_created`, `area_updated`, `area_deleted` | Area changes | `area` |
+| `escalation_created` | Admin sends an escalation | `escalation` |
+| `escalation_updated` | Superadmin answers or changes one | `escalation` |
+
+### `GET /api/audit`
+
+Newest first, with paging.
+
+**Who:** Superadmin
+**Headers:** `Authorization: Bearer <token>`
+
+**Query parameters (optional)**
+
+| Param | Example | Meaning |
+| --- | --- | --- |
+| `actor_id` | `?actor_id=14` | Only actions by this user |
+| `action` | `?action=login` | Only this action, from the table above |
+| `from` | `?from=2026-12-01` | On or after this date |
+| `to` | `?to=2027-01-01` | Before this date (exclusive) |
+| `limit` | `?limit=50` | 1 to 200. Default 50. |
+| `offset` | `?offset=50` | Rows to skip. Default 0. |
+
+**200**
+
+```json
+{
+  "total": 134,
+  "limit": 50,
+  "offset": 0,
+  "rows": [
+    {
+      "id": 134,
+      "actor_id": 14,
+      "actor_name": "Kulim Admin",
+      "actor_role": "admin",
+      "action": "report_status_changed",
+      "target_type": "report",
+      "target_id": 12,
+      "details": { "old_status": "submitted", "new_status": "verified" },
+      "created_at": "2026-12-17T09:02:11.456Z"
+    }
+  ]
+}
+```
+
+`total` is the number of rows that match the filters, so use it for paging.
+
+**Errors**
+
+| Code | Message |
+| --- | --- |
+| 400 | `Invalid actor_id` |
+| 400 | `Invalid action` |
+| 400 | `from must be a date in YYYY-MM-DD format` |
+| 400 | `to must be a date in YYYY-MM-DD format` |
+| 400 | `limit must be 1 to 200` |
+| 400 | `offset must be 0 or more` |
 | 401 / 403 | See [Errors](#errors) |
 
 ---
@@ -491,9 +1014,23 @@ How each list behaves:
 | `POST /api/auth/login` | Anyone |
 | `GET /api/auth/me` | Logged in |
 | `GET /api/categories` | Anyone |
+| `GET /api/areas` | Anyone |
+| `POST /api/areas` | Superadmin |
+| `PATCH /api/areas/:id` | Superadmin |
+| `DELETE /api/areas/:id` | Superadmin |
 | `POST /api/reports` | Logged in |
-| `GET /api/reports` | Anyone (`mine=true` needs a login) |
+| `GET /api/reports` | Anyone (`mine=true` needs a login; `managed=true` needs an admin or superadmin) |
 | `GET /api/reports/:id` | Anyone |
-| `PATCH /api/reports/:id/status` | Admin |
-| `DELETE /api/reports/:id` | Admin |
-| `GET /api/stats` | Admin |
+| `PATCH /api/reports/:id/status` | Admin (own area) or superadmin |
+| `PATCH /api/reports/:id/assign` | Superadmin |
+| `DELETE /api/reports/:id` | Admin (own area) or superadmin |
+| `GET /api/admins` | Superadmin |
+| `POST /api/admins` | Superadmin |
+| `PATCH /api/admins/:id` | Superadmin |
+| `POST /api/escalations` | Area admin |
+| `GET /api/escalations` | Admin (own) or superadmin (all) |
+| `GET /api/escalations/:id` | Admin (own) or superadmin |
+| `PATCH /api/escalations/:id` | Superadmin |
+| `GET /api/stats` | Admin (own area) or superadmin |
+| `GET /api/stats/admins` | Superadmin |
+| `GET /api/audit` | Superadmin |

@@ -11,6 +11,7 @@ Follow this file step by step. Tick each box as you finish it (`- [x]`).
 4. Phase 0: Setup
 5. Phase 1: Database
 6. Phase 2: Backend API
+   - Phase 2b: Role hierarchy
 7. Phase 3: Frontend
 8. Phase 4: Integration and features
 9. Phase 5: Testing
@@ -257,6 +258,30 @@ Build the Express REST API in this order: server and health check, auth, reports
 - Keep secrets (`DATABASE_URL`, `JWT_SECRET`, Supabase service key) in `.env` only
 
 **Done when:** the whole Postman collection passes against your local server, and a resident cannot call the admin endpoints.
+
+---
+
+## Phase 2b: Role hierarchy
+
+Kedah has 12 districts, and one person cannot manage every report. Phase 2b splits the work by area and adds three roles.
+
+| Role | Who | Can do |
+| --- | --- | --- |
+| `resident` | Anyone who registers | Submit reports (choosing an area) and track their own |
+| `admin` | Area admin, one district | Verify, update and delete reports **in their own area only**; send escalations to the administrator; see their area's stats |
+| `superadmin` | The administrator | Everything, in all areas, plus: manage areas, create and disable admins, assign reports, answer escalations, read the audit log and per-admin stats |
+
+**New tables** (`database/migration_002_roles.sql`; `database/schema.sql` already includes them for a fresh setup):
+
+- `areas`: the 12 Kedah districts, seeded by `database/seed_areas.sql`
+- `users` gains `area_id` (an admin's district) and `is_active` (the superadmin can disable an account; the change takes effect immediately)
+- `reports` gains `area_id` (required on new reports) and `assigned_to` (an admin of that area)
+- `audit_log`: who did what and when (logins of admins, status changes, deletions, assignments, admin and area changes, escalations)
+- `escalations`: messages from an area admin to the administrator, with a status (`open`, `reviewed`, `closed`) and a response
+
+**Making accounts:** residents register in the app. The superadmin creates area admins with `POST /api/admins`. A superadmin is created from `backend/` with `node scripts/create-admin.js --role superadmin`, or `node scripts/make-admin.js <email> --role superadmin` for an existing account. All endpoints and rules are in `docs/api.md`.
+
+**Done when:** an area admin cannot touch reports outside their area, a disabled admin is locked out, and the superadmin can see the audit log, escalations and per-admin stats.
 
 ---
 
