@@ -434,6 +434,8 @@ Lists reports, newest first.
 | `status` | `?status=verified` | Only reports with this status |
 | `category` | `?category=2` | Only reports with this category id |
 | `area_id` | `?area_id=3` | Only reports in this area |
+| `from` | `?from=2026-12-01` | Only reports created on or after this date (`YYYY-MM-DD`) |
+| `to` | `?to=2027-01-01` | Only reports created **before** this date (`YYYY-MM-DD`, exclusive) |
 | `mine` | `?mine=true` | Only the logged-in user's reports |
 | `managed` | `?managed=true` | The admin work list. **Admin:** always limited to their own area; any `area_id` sent is ignored. **Superadmin:** all areas, or one with `area_id`. |
 
@@ -446,6 +448,8 @@ Lists reports, newest first.
 | 400 | `Invalid status filter` |
 | 400 | `Invalid category filter` |
 | 400 | `Invalid area_id filter` |
+| 400 | `from must be a date in YYYY-MM-DD format` |
+| 400 | `to must be a date in YYYY-MM-DD format` |
 | 401 | `Log in to see your reports`: `mine=true` without a valid token |
 | 401 | `Not logged in`: `managed=true` without a valid token |
 | 403 | `Admins only`: `managed=true` by a resident |

@@ -6,7 +6,7 @@ const { requireAdmin, requireSuperadmin, isAdminRole } = require('../middleware/
 const uploadPhoto = require('../middleware/upload');
 const { supabase, BUCKET, pathFromPublicUrl } = require('../lib/supabase');
 const { logAction } = require('../lib/audit');
-const { toInt, toNum, optionalText } = require('../lib/validate');
+const { toInt, toNum, optionalText, parseDate } = require('../lib/validate');
 
 const router = express.Router();
 const STATUSES = ['submitted', 'verified', 'in_progress', 'resolved', 'rejected'];
@@ -79,7 +79,7 @@ router.post('/', requireAuth, uploadPhoto, async (req, res, next) => {
   }
 });
 
-// GET /api/reports?status=&category=&mine=true&managed=true&area_id=
+// GET /api/reports?status=&category=&mine=true&managed=true&area_id=&from=&to=
 router.get('/', optionalAuth, async (req, res, next) => {
   try {
     const q = req.query;
@@ -96,6 +96,12 @@ router.get('/', optionalAuth, async (req, res, next) => {
       if (!categoryId) return res.status(400).json({ error: 'Invalid category filter' });
       add('r.category_id = ?', categoryId);
     }
+    const from = parseDate(q.from);
+    const to = parseDate(q.to);
+    if (from.error) return res.status(400).json({ error: 'from must be a date in YYYY-MM-DD format' });
+    if (to.error) return res.status(400).json({ error: 'to must be a date in YYYY-MM-DD format' });
+    if (from.value) add('r.created_at >= ?::date', from.value);
+    if (to.value) add('r.created_at < ?::date', to.value);
     if (q.mine === 'true') {
       if (!req.user) return res.status(401).json({ error: 'Log in to see your reports' });
       add('r.user_id = ?', req.user.id);
